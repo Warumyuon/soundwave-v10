@@ -25,7 +25,7 @@ const SONGS = [
   { id: 12, title: "GIVE ME A SIGN", artist: "tonytonychopper999", genre: "Complextro", moods: ["Epic", "Happy", "Chasing"],
     yt: "cvvkYDU0BmU", sc: "https://soundcloud.com/tonytonychopper999/give-me-a-sign", audio: "givemeasign.mp3", cover: "givemeasign.jpg" },
 
-  // 20 bài mới: audio giữ nguyên tên file dài trong thư mục máy/GitHub, cover dùng tên ngắn .jpg
+  // 20 bài mới
   { id: 13, title: "Royalty", artist: "Egzod, Maestro Chives, Neoni", genre: "Trap", moods: ["Mysterious"], rank: 1, isNew: true,
     audio: "Egzod, Maestro Chives, Neoni - Royalty [NCS Release].mp3", cover: "royalty.jpg" },
   { id: 14, title: "On & On", artist: "Cartoon, Jéja, Daniel Levi", genre: "Dance-Pop", moods: ["Floating"], rank: 3, isNew: true,
