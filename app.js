@@ -1,147 +1,392 @@
-// GIAO DIỆN VÀ CHỨC NĂNG CHÍNH
+// GIAO DIỆN VÀ CHỨC NĂNG CHÍNH (Bản viết đơn giản, dễ đọc)
+
+// Kiểm tra phiên đăng nhập
 const user = load("sw_session", null);
-$("#login-screen").hidden = !!user;
-$("#app").hidden = !user;
+$("#login-screen").hidden = (user !== null);
+$("#app").hidden = (user === null);
 
 // Dữ liệu riêng của từng người dùng
 const KEY = "sw2_data_" + user;
 const data = load(KEY, { liked: [], history: [], follows: [], playlists: [] });
-data.plays ??= [];                  // lượt nghe để xếp hạng tuần
-const persist = () => save(KEY, data);
+if (!data.plays) {
+  data.plays = []; // lưu lượt nghe để xếp hạng tuần
+}
 
-const PREVIEW = 30;                 // số giây nghe thử bài NCS (bài của bạn nghe trọn)
-let view = "home";
+function persist() {
+  save(KEY, data);
+}
+
+// Các biến trạng thái chính
+const PREVIEW = 30;                 // số giây nghe thử bài NCS
+let view = "home";                  // trang hiện tại
 let tag = "";                       // thể loại hoặc tâm trạng đang lọc ("" = tất cả)
-let queue = SONGS.map(s => s.id);   // danh sách đang phát
-let currentId = 1;
+let queue = SONGS.map(function (s) { return s.id; }); // danh sách ID đang phát
+let currentId = 1;                  // bài hát hiện tại
 let mood = "vui";                   // ô tâm trạng đang chọn ở Home
-let playing = false, seconds = 0;
+let playing = false;
+let seconds = 0;
 const audio = new Audio();
 
-const song = (id) => SONGS.find(s => s.id === id);
-// Chống chèn mã HTML khi hiển thị chữ do người dùng nhập
-const safe = (s) => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-// Bỏ dấu để gõ "pho" vẫn tìm được "Phố"
-const plain = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
-const ytLink = (s) => s.yt ? `https://www.youtube.com/watch?v=${s.yt}`
-  : `https://www.youtube.com/results?search_query=${encodeURIComponent(s.title + " " + s.artist + " NCS")}`;
-// Bài chưa có link SoundCloud riêng thì mở trang tìm kiếm
-const scLink = (s) => s.sc || `https://soundcloud.com/search?q=${encodeURIComponent(s.title + " " + s.artist)}`;
-const ext = (url, text) => `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
-const links = (s) => s.mine ? `<span class="tagline">Bài của bạn</span>`
-  : ext(ytLink(s), "YouTube") + ext(scLink(s), "SoundCloud");
-// Muốn đổi ảnh bìa từng bài: thêm cover: "img/ten.jpg" trong data.js
-const cover = (s) => s.cover || "img/cover.jpg";
+// ---------- CÁC HÀM TIỆN ÍCH CƠ BẢN ----------
 
-// ---------- PHÂN LOẠI ----------
-const tagsOf = (s) => [s.genre, ...s.moods];
-const filtered = () => SONGS.filter(s => !tag || tagsOf(s).includes(tag));
-// Chuỗi dùng để tìm: tên, nghệ sĩ, thể loại, tâm trạng (cả tiếng Việt)
-const searchText = (s) => plain([s.title, s.artist, ...tagsOf(s), ...s.moods.map(m => VIETNAMESE[m] || "")].join(" | "));
-const chip = (value, label = value) =>
-  `<button class="chip ${tag === value ? "on" : ""}" data-tag="${value}">${label}</button>`;
-// Một thanh cuộn ngang duy nhất chứa cả tâm trạng và thể loại
+// Tìm bài hát trong mảng SONGS theo id
+function song(id) {
+  for (let i = 0; i < SONGS.length; i++) {
+    if (SONGS[i].id === id) return SONGS[i];
+  }
+  return null;
+}
+
+// Chống chèn mã HTML (XSS) khi hiển thị chữ người dùng nhập
+function safe(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return "&#" + c.charCodeAt(0) + ";";
+  });
+}
+
+// Chuyển chữ thành thường và bỏ dấu tiếng Việt để dễ tìm kiếm
+function plain(s) {
+  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+}
+
+// Tạo link YouTube / SoundCloud
+function ytLink(s) {
+  if (s.yt) return "https://www.youtube.com/watch?v=" + s.yt;
+  return "https://www.youtube.com/results?search_query=" + encodeURIComponent(s.title + " " + s.artist + " NCS");
+}
+
+function scLink(s) {
+  if (s.sc) return s.sc;
+  return "https://soundcloud.com/search?q=" + encodeURIComponent(s.title + " " + s.artist);
+}
+
+function ext(url, text) {
+  return '<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>';
+}
+
+function links(s) {
+  if (s.mine) return '<span class="tagline">Bài của bạn</span>';
+  return ext(ytLink(s), "YouTube") + ext(scLink(s), "SoundCloud");
+}
+
+function cover(s) {
+  return s.cover || "img/cover.jpg";
+}
+
+// ---------- PHÂN LOẠI VÀ TÌM KIẾM ----------
+
+// Gom thể loại và tâm trạng của 1 bài thành 1 mảng
+function tagsOf(s) {
+  let result = [s.genre];
+  for (let i = 0; i < s.moods.length; i++) {
+    result.push(s.moods[i]);
+  }
+  return result;
+}
+
+// Lọc bài hát theo tag đang chọn
+function filtered() {
+  if (!tag) return SONGS;
+  let result = [];
+  for (let i = 0; i < SONGS.length; i++) {
+    if (tagsOf(SONGS[i]).includes(tag)) {
+      result.push(SONGS[i]);
+    }
+  }
+  return result;
+}
+
+// Chuỗi tổng hợp để tìm kiếm (tên, nghệ sĩ, thể loại, tâm trạng Anh & Việt)
+function searchText(s) {
+  let parts = [s.title, s.artist, s.genre];
+  for (let i = 0; i < s.moods.length; i++) {
+    let m = s.moods[i];
+    parts.push(m);
+    if (VIETNAMESE[m]) {
+      parts.push(VIETNAMESE[m]);
+    }
+  }
+  return plain(parts.join(" | "));
+}
+
+function chip(value, label) {
+  if (label === undefined) label = value;
+  let activeClass = (tag === value) ? "on" : "";
+  return '<button class="chip ' + activeClass + '" data-tag="' + value + '">' + label + '</button>';
+}
+
+// Tạo thanh lọc ngang tự động từ dữ liệu (dùng vòng lặp for cho dễ hiểu)
 function filterBar() {
-  const moods = [...new Set(SONGS.flatMap(s => s.moods))];
-  const genres = [...new Set(SONGS.map(s => s.genre))];
-  return `<div class="scroller"><button data-scroll="-1" aria-label="Cuộn trái">‹</button>
-    <div class="bar">${chip("", "Tất cả")}${moods.map(m => chip(m)).join("")}<i class="sep"></i>${genres.map(g => chip(g)).join("")}</div>
-    <button data-scroll="1" aria-label="Cuộn phải">›</button></div>`;
+  let moods = [];
+  let genres = [];
+
+  for (let i = 0; i < SONGS.length; i++) {
+    let bai = SONGS[i];
+    if (!genres.includes(bai.genre)) {
+      genres.push(bai.genre);
+    }
+    for (let j = 0; j < bai.moods.length; j++) {
+      if (!moods.includes(bai.moods[j])) {
+        moods.push(bai.moods[j]);
+      }
+    }
+  }
+
+  let html = '<div class="scroller"><button data-scroll="-1" aria-label="Cuộn trái">‹</button><div class="bar">';
+  html += chip("", "Tất cả");
+  for (let i = 0; i < moods.length; i++) {
+    html += chip(moods[i]);
+  }
+  html += '<i class="sep"></i>';
+  for (let i = 0; i < genres.length; i++) {
+    html += chip(genres[i]);
+  }
+  html += '</div><button data-scroll="1" aria-label="Cuộn phải">›</button></div>';
+  return html;
 }
 
-// ---------- CÁC THÀNH PHẦN HIỂN THỊ ----------
+// ---------- CÁC THÀNH PHẦN HIỂN THỊ HTML ----------
+
 function actions(s) {
-  const liked = data.liked.includes(s.id);
-  const options = data.playlists.map((p, i) => `<option value="${i}">${safe(p.name)}</option>`).join("");
-  return `<div class="actions">
-    <button data-like="${s.id}" class="${liked ? "on" : ""}">${liked ? "♥" : "♡"}</button>
-    <select data-add="${s.id}" aria-label="Thêm vào playlist"><option value="">＋</option>${options}<option value="new">Tạo playlist mới…</option></select>
-    ${links(s)}${s.mine ? `<button data-drop="${s.id}">Xóa bài</button>` : ""}
-  </div>`;
+  let liked = data.liked.includes(s.id);
+  let options = "";
+  for (let i = 0; i < data.playlists.length; i++) {
+    options += '<option value="' + i + '">' + safe(data.playlists[i].name) + '</option>';
+  }
+  let deleteBtn = s.mine ? '<button data-drop="' + s.id + '">Xóa bài</button>' : '';
+  return '<div class="actions">' +
+    '<button data-like="' + s.id + '" class="' + (liked ? "on" : "") + '">' + (liked ? "♥" : "♡") + '</button>' +
+    '<select data-add="' + s.id + '" aria-label="Thêm vào playlist"><option value="">＋</option>' + options + '<option value="new">Tạo playlist mới…</option></select>' +
+    links(s) + deleteBtn +
+    '</div>';
 }
 
-const playButton = (id) => `<button class="round" data-play="${id}">${id === currentId && playing ? "■" : "▶"}</button>`;
+function playButton(id) {
+  let icon = (id === currentId && playing) ? "■" : "▶";
+  return '<button class="round" data-play="' + id + '">' + icon + '</button>';
+}
 
-const card = (s) => `<article class="card">
-  <div class="art"><img src="${cover(s)}" alt="">${playButton(s.id)}</div>
-  <b>${safe(s.title)}</b><small>${safe(s.artist)}</small><div>${chip(s.genre)}</div>${actions(s)}</article>`;
+function card(s) {
+  return '<article class="card">' +
+    '<div class="art"><img src="' + cover(s) + '" alt="">' + playButton(s.id) + '</div>' +
+    '<b>' + safe(s.title) + '</b><small>' + safe(s.artist) + '</small>' +
+    '<div>' + chip(s.genre) + '</div>' + actions(s) +
+    '</article>';
+}
 
-const row = (s) => `<div class="row">${playButton(s.id)}<img src="${cover(s)}" alt="">
-  <div class="name"><b>${safe(s.title)}</b><small>${safe(s.artist)} · ${s.genre}</small></div>${actions(s)}</div>`;
+function row(s) {
+  return '<div class="row">' + playButton(s.id) + '<img src="' + cover(s) + '" alt="">' +
+    '<div class="name"><b>' + safe(s.title) + '</b><small>' + safe(s.artist) + ' · ' + s.genre + '</small></div>' +
+    actions(s) + '</div>';
+}
 
-const list = (songs, template, empty) =>
-  songs.length ? songs.map(template).join("") : `<p class="empty">${empty}</p>`;
+function list(songs, templateFn, emptyText) {
+  if (!songs.length) return '<p class="empty">' + emptyText + '</p>';
+  let html = "";
+  for (let i = 0; i < songs.length; i++) {
+    if (songs[i]) html += templateFn(songs[i]);
+  }
+  return html;
+}
 
 // ---------- XẾP HẠNG ----------
-const byRank = (x, y) => (x.rank ?? 999) - (y.rank ?? 999);
+
+function byRank(x, y) {
+  let rx = (x.rank !== undefined) ? x.rank : 999;
+  let ry = (y.rank !== undefined) ? y.rank : 999;
+  return rx - ry;
+}
+
 const WEEK = 7 * 24 * 3600 * 1000;
-const weekPlays = (id) => data.plays.filter(p => p.id === id && Date.now() - p.t < WEEK).length;
-const weekly = () => [...SONGS].sort((x, y) => weekPlays(y.id) - weekPlays(x.id) || byRank(x, y)).slice(0, 10);
-const chartRow = (s, i) => `<li><span class="pos">${i + 1}</span><img src="${cover(s)}" alt="">
-  <div class="name"><b>${safe(s.title)}</b><small>${safe(s.artist)}${weekPlays(s.id) ? ` · ${weekPlays(s.id)} lượt nghe` : ""}</small></div>
-  ${playButton(s.id)}</li>`;
-const section = (title, note, body, more = "") => `<section class="block"><div class="head"><h2>${title}</h2>${more}</div>
-  ${note ? `<p class="note">${note}</p>` : ""}${body}</section>`;
-const strip = (songs) => `<div class="strip">${songs.map(card).join("")}</div>`;
+
+function weekPlays(id) {
+  let count = 0;
+  let now = Date.now();
+  for (let i = 0; i < data.plays.length; i++) {
+    let p = data.plays[i];
+    if (p.id === id && (now - p.t) < WEEK) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function weekly() {
+  let copy = SONGS.slice();
+  copy.sort(function (x, y) {
+    let diff = weekPlays(y.id) - weekPlays(x.id);
+    if (diff !== 0) return diff;
+    return byRank(x, y);
+  });
+  return copy.slice(0, 10);
+}
+
+function chartRow(s, i) {
+  let count = weekPlays(s.id);
+  let playText = count ? " · " + count + " lượt nghe" : "";
+  return '<li><span class="pos">' + (i + 1) + '</span><img src="' + cover(s) + '" alt="">' +
+    '<div class="name"><b>' + safe(s.title) + '</b><small>' + safe(s.artist) + playText + '</small></div>' +
+    playButton(s.id) + '</li>';
+}
+
+function section(title, note, body, more) {
+  if (more === undefined) more = "";
+  let noteHtml = note ? '<p class="note">' + note + '</p>' : '';
+  return '<section class="block"><div class="head"><h2>' + title + '</h2>' + more + '</div>' + noteHtml + body + '</section>';
+}
+
+function strip(songs) {
+  let html = "";
+  for (let i = 0; i < songs.length; i++) {
+    if (songs[i]) html += card(songs[i]);
+  }
+  return '<div class="strip">' + html + '</div>';
+}
 
 function moodSection() {
-  const pick = MOOD_PICKS.find(p => p.key === mood);
-  const songs = SONGS.filter(s => s.moods.some(m => pick.moods.includes(m))).sort(byRank).slice(0, 10);
-  return section("Hôm nay bạn thấy thế nào?", "",
-    `<div class="moods">${MOOD_PICKS.map(p => `<button data-mood="${p.key}" class="${p.key === mood ? "on" : ""}">${p.label}</button>`).join("")}</div>
-     ${songs.length ? strip(songs) : `<p class="empty">Chưa có bài cho tâm trạng này.</p>`}`);
+  let pick = null;
+  for (let i = 0; i < MOOD_PICKS.length; i++) {
+    if (MOOD_PICKS[i].key === mood) pick = MOOD_PICKS[i];
+  }
+  let songs = SONGS.filter(function (s) {
+    for (let i = 0; i < s.moods.length; i++) {
+      if (pick.moods.includes(s.moods[i])) return true;
+    }
+    return false;
+  }).sort(byRank).slice(0, 10);
+
+  let btns = "";
+  for (let i = 0; i < MOOD_PICKS.length; i++) {
+    let p = MOOD_PICKS[i];
+    let cls = (p.key === mood) ? "on" : "";
+    btns += '<button data-mood="' + p.key + '" class="' + cls + '">' + p.label + '</button>';
+  }
+  let content = songs.length ? strip(songs) : '<p class="empty">Chưa có bài cho tâm trạng này.</p>';
+  return section("Hôm nay bạn thấy thế nào?", "", '<div class="moods">' + btns + '</div>' + content);
 }
 
 // ---------- CÁC TRANG ----------
+
 const pages = {
-  home: () => {
-    const mine = SONGS.filter(s => s.mine);
-    const recent = data.history.map(song);
-    return section("Đang thịnh hành", "Theo thứ tự trong NCS Top 100, cập nhật ngày 28/12/2026.",
-        strip(SONGS.filter(s => s.rank).sort(byRank).slice(0, 10)))
-      + section("Bảng xếp hạng tuần", "Xếp theo lượt nghe của bạn trên máy này trong 7 ngày qua. Bằng lượt thì theo NCS Top 100.",
-        `<ol class="chart">${weekly().map(chartRow).join("")}</ol>`)
-      + moodSection()
-      + section("Mới thêm", "", strip(SONGS.filter(s => s.isNew)))
-      + (recent.length ? section("Nghe gần đây", "", strip(recent)) : "")
-      + section("Nhạc của bạn", "", mine.length ? strip(mine) : `<p class="empty">Thêm file MP3 của bạn để nghe cùng danh sách.</p>`,
-        `<button class="primary" data-upload>＋ Thêm bài hát</button>`)
-      + section("Nhận xét từ người nghe", "", reviewList(3), `<button data-view="about">Viết nhận xét</button>`);
+  home: function () {
+    let mine = SONGS.filter(function (s) { return s.mine; });
+    let recent = data.history.map(song);
+    let trending = SONGS.filter(function (s) { return s.rank; }).sort(byRank).slice(0, 10);
+    let newSongs = SONGS.filter(function (s) { return s.isNew; });
+    let topWeekly = weekly();
+
+    let chartHtml = '<ol class="chart">';
+    for (let i = 0; i < topWeekly.length; i++) {
+      chartHtml += chartRow(topWeekly[i], i);
+    }
+    chartHtml += '</ol>';
+
+    let mineHtml = mine.length ? strip(mine) : '<p class="empty">Thêm file MP3 của bạn để nghe cùng danh sách.</p>';
+    let recentHtml = recent.length ? section("Nghe gần đây", "", strip(recent)) : "";
+
+    return section("Đang thịnh hành", "Theo thứ tự trong NCS Top 100, cập nhật ngày 28/12/2026.", strip(trending)) +
+      section("Bảng xếp hạng tuần", "Xếp theo lượt nghe của bạn trên máy này trong 7 ngày qua. Bằng lượt thì theo NCS Top 100.", chartHtml) +
+      moodSection() +
+      section("Mới thêm", "", strip(newSongs)) +
+      recentHtml +
+      section("Nhạc của bạn", "", mineHtml, '<button class="primary" data-upload>＋ Thêm bài hát</button>') +
+      section("Nhận xét từ người nghe", "", reviewList(3), '<button data-view="about">Viết nhận xét</button>');
   },
-  about: () => aboutPage(),
-  discover: () => `<h2>Danh sách bài hát</h2>${list(filtered(), row, "Chưa có bài thuộc loại này.")}`,
-  library: () => `<h2>Nhạc của bạn</h2><button class="primary" data-upload>＋ Thêm bài hát</button>
-    ${list(SONGS.filter(s => s.mine), row, "Bạn chưa thêm bài nào.")}
-    <h2>Bài đã thích</h2>${list(data.liked.map(song), row, "Bấm ♡ để lưu bài hát.")}
-    <h2>Nghe thử gần đây</h2>${list(data.history.map(song), row, "Bạn chưa nghe bài nào.")}`,
-  playlist: () => `<h2>Playlist</h2><button class="primary" data-new>＋ Tạo playlist</button>
-    ${data.playlists.map((p, i) => `<h3>${safe(p.name)}
-        <button data-start="${i}">▶ Phát</button> <button data-delete="${i}">Xóa playlist</button></h3>
-      ${list(p.songs.map(song), s => `<div class="item">${row(s)}<button data-remove="${i}:${s.id}">✕</button></div>`, "Playlist đang trống.")}`).join("")}`
+
+  about: function () {
+    return aboutPage();
+  },
+
+  discover: function () {
+    return '<h2>Danh sách bài hát</h2>' + list(filtered(), row, "Chưa có bài thuộc loại này.");
+  },
+
+  library: function () {
+    let mine = SONGS.filter(function (s) { return s.mine; });
+    let likedSongs = data.liked.map(song);
+    let historySongs = data.history.map(song);
+    return '<h2>Nhạc của bạn</h2><button class="primary" data-upload>＋ Thêm bài hát</button>' +
+      list(mine, row, "Bạn chưa thêm bài nào.") +
+      '<h2>Bài đã thích</h2>' + list(likedSongs, row, "Bấm ♡ để lưu bài hát.") +
+      '<h2>Nghe thử gần đây</h2>' + list(historySongs, row, "Bạn chưa nghe bài nào.");
+  },
+
+  playlist: function () {
+    let html = '<h2>Playlist</h2><button class="primary" data-new>＋ Tạo playlist</button>';
+    for (let i = 0; i < data.playlists.length; i++) {
+      let p = data.playlists[i];
+      let pSongs = p.songs.map(song);
+      html += '<h3>' + safe(p.name) +
+        ' <button data-start="' + i + '">▶ Phát</button>' +
+        ' <button data-delete="' + i + '">Xóa playlist</button></h3>';
+      html += list(pSongs, function (s) {
+        return '<div class="item">' + row(s) + '<button data-remove="' + i + ':' + s.id + '">✕</button></div>';
+      }, "Playlist đang trống.");
+    }
+    return html;
+  }
 };
 
+// Hàm vẽ lại giao diện chính
 function render() {
-  const keyword = plain($("#search").value.trim());
+  let keyword = plain($("#search").value.trim());
   $(".hero").classList.toggle("small", view !== "home");
-  // Không vẽ lại trang Giới thiệu khi đang gõ form (ví dụ lúc bấm phát nhạc)
-  if (!keyword && view === "about" && $("#feedback")) return updatePlayer();
-  const barLeft = $(".bar")?.scrollLeft || 0;
-  const strips = [...document.querySelectorAll(".strip")].map(el => el.scrollLeft);
+
+  // Không vẽ lại trang Giới thiệu khi đang gõ form
+  if (!keyword && view === "about" && $("#feedback")) {
+    updatePlayer();
+    return;
+  }
+
+  // Lưu lại vị trí thanh cuộn ngang
+  let barEl = $(".bar");
+  let barLeft = barEl ? barEl.scrollLeft : 0;
+  let stripEls = document.querySelectorAll(".strip");
+  let strips = [];
+  for (let i = 0; i < stripEls.length; i++) {
+    strips.push(stripEls[i].scrollLeft);
+  }
+
+  // Hiển thị kết quả tìm kiếm hoặc trang hiện tại
   if (keyword) {
-    // Kết hợp ô tìm kiếm với nút lọc đang chọn
-    const found = filtered().filter(s => searchText(s).includes(keyword));
-    $("#content").innerHTML = `<h2>Kết quả tìm kiếm (${found.length})</h2>${list(found, row, "Không tìm thấy bài hát phù hợp.")}`;
+    let baseList = filtered();
+    let found = [];
+    for (let i = 0; i < baseList.length; i++) {
+      if (searchText(baseList[i]).includes(keyword)) {
+        found.push(baseList[i]);
+      }
+    }
+    $("#content").innerHTML = '<h2>Kết quả tìm kiếm (' + found.length + ')</h2>' +
+      list(found, row, "Không tìm thấy bài hát phù hợp.");
   } else {
     $("#content").innerHTML = pages[view]();
   }
-  $("#filters").innerHTML = keyword || view === "home" || view === "discover" ? filterBar() : "";
+
+  // Hiện thanh lọc ở Home, Discover hoặc khi đang tìm kiếm
+  if (keyword || view === "home" || view === "discover") {
+    $("#filters").innerHTML = filterBar();
+  } else {
+    $("#filters").innerHTML = "";
+  }
+
+  // Khôi phục lại vị trí cuộn ngang
   if ($(".bar")) $(".bar").scrollLeft = barLeft;
-  document.querySelectorAll(".strip").forEach((el, i) => el.scrollLeft = strips[i] || 0);
-  document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("on", b.dataset.view === view));
+  let newStrips = document.querySelectorAll(".strip");
+  for (let i = 0; i < newStrips.length; i++) {
+    newStrips[i].scrollLeft = strips[i] || 0;
+  }
+
+  // Đánh dấu nút menu đang chọn
+  let menuBtns = document.querySelectorAll("#menu button");
+  for (let i = 0; i < menuBtns.length; i++) {
+    menuBtns[i].classList.toggle("on", menuBtns[i].dataset.view === view);
+  }
+
   updatePlayer();
 }
 
 // ---------- NGHE THỬ 30 GIÂY ----------
+
 function stopPreview() {
   audio.pause();
   playing = false;
@@ -155,21 +400,39 @@ function playSong(id) {
   $("#notice").textContent = "";
   audio.src = song(id).audio;
   playing = true;
-  audio.play().catch(err => {
-    if (err.name === "AbortError") return;   // người dùng đã chuyển bài
+  audio.play().catch(function (err) {
+    if (err.name === "AbortError") return; // người dùng đã bấm sang bài khác
     playFailed();
   });
-  data.history = [id, ...data.history.filter(x => x !== id)].slice(0, 6);
-  data.plays = [...data.plays.filter(p => Date.now() - p.t < WEEK), { id, t: Date.now() }];
+
+  // Lưu lịch sử tối đa 6 bài gần nhất
+  let newHistory = [id];
+  for (let i = 0; i < data.history.length; i++) {
+    if (data.history[i] !== id) newHistory.push(data.history[i]);
+  }
+  data.history = newHistory.slice(0, 6);
+
+  // Ghi nhận lượt nghe tuần
+  let now = Date.now();
+  let recentPlays = [];
+  for (let i = 0; i < data.plays.length; i++) {
+    if ((now - data.plays[i].t) < WEEK) recentPlays.push(data.plays[i]);
+  }
+  recentPlays.push({ id: id, t: now });
+  data.plays = recentPlays;
+
   persist();
   render();
 }
 
 function playFailed() {
   stopPreview();
-  const s = song(currentId);
-  $("#notice").innerHTML = s.mine ? "Không phát được file này. Hãy thử file MP3 khác."
-    : `Chưa có file ${s.audio}. Hãy chép file vào thư mục audio với đúng tên đó.`;
+  let s = song(currentId);
+  if (s.mine) {
+    $("#notice").innerHTML = "Không phát được file này. Hãy thử file MP3 khác.";
+  } else {
+    $("#notice").innerHTML = "Chưa có file " + s.audio + ". Hãy chép file vào thư mục audio với đúng tên đó.";
+  }
 }
 
 function finishPreview() {
@@ -179,109 +442,179 @@ function finishPreview() {
 
 audio.onerror = playFailed;
 audio.onended = finishPreview;
-audio.ontimeupdate = () => {
+audio.ontimeupdate = function () {
   if (!playing) return;
-  if (!song(currentId).mine && audio.currentTime >= PREVIEW) return finishPreview();
+  let current = song(currentId);
+  if (!current.mine && audio.currentTime >= PREVIEW) {
+    finishPreview();
+    return;
+  }
   seconds = Math.floor(audio.currentTime);
   updatePlayer();
 };
 
 function toggle(id) {
-  if (id === currentId && playing) { stopPreview(); render(); }
-  else playSong(id);
+  if (id === currentId && playing) {
+    stopPreview();
+    render();
+  } else {
+    playSong(id);
+  }
 }
 
-// step = 1: bài sau, step = -1: bài trước
+// Chuyển bài: step = 1 (bài sau), step = -1 (bài trước)
 function move(step) {
-  const i = queue.indexOf(currentId);
-  playSong(queue[(i + step + queue.length) % queue.length]);
+  let i = queue.indexOf(currentId);
+  let nextIndex = (i + step + queue.length) % queue.length;
+  playSong(queue[nextIndex]);
 }
 
 function updatePlayer() {
-  const s = song(currentId);
+  let s = song(currentId);
   $("#now-cover").src = cover(s);
   $("#now-title").textContent = s.title;
   $("#now-artist").textContent = s.artist;
   $("#now-links").innerHTML = links(s);
   $("#play").textContent = playing ? "■" : "▶";
-  const total = s.mine ? Math.floor((s.id === currentId && audio.duration) || 0) : PREVIEW;
+
+  let total = PREVIEW;
+  if (s.mine) {
+    total = (s.id === currentId && audio.duration) ? Math.floor(audio.duration) : 0;
+  }
   $("#bar").max = total || 1;
   $("#bar").value = seconds;
-  $("#time").textContent = `${seconds} / ${total || "–"}s`;
-  document.querySelectorAll("[data-play]").forEach(b =>
-    b.textContent = Number(b.dataset.play) === currentId && playing ? "■" : "▶");
+  $("#time").textContent = seconds + " / " + (total || "–") + "s";
+
+  let playBtns = document.querySelectorAll("[data-play]");
+  for (let i = 0; i < playBtns.length; i++) {
+    let btnId = Number(playBtns[i].dataset.play);
+    playBtns[i].textContent = (btnId === currentId && playing) ? "■" : "▶";
+  }
 }
 
+// ---------- THÍCH & PLAYLIST ----------
+
 function toggleLike(id) {
-  data.liked = data.liked.includes(id) ? data.liked.filter(x => x !== id) : [...data.liked, id];
+  let index = data.liked.indexOf(id);
+  if (index === -1) {
+    data.liked.push(id);
+  } else {
+    data.liked.splice(index, 1);
+  }
   persist();
   render();
 }
 
 function createPlaylist(firstSong) {
-  const name = (prompt("Tên playlist mới:") || "").trim();
-  if (name) data.playlists.push({ name, songs: firstSong ? [firstSong] : [] });
+  let input = prompt("Tên playlist mới:");
+  let name = input ? input.trim() : "";
+  if (name) {
+    let songList = firstSong ? [firstSong] : [];
+    data.playlists.push({ name: name, songs: songList });
+  }
   persist();
   render();
 }
 
-// ---------- SỰ KIỆN (event delegation: một hàm xử lý mọi nút) ----------
-document.addEventListener("click", (e) => {
-  const el = e.target.closest("[data-tag],[data-view],[data-play],[data-like],[data-new],[data-start],[data-delete],[data-remove],[data-mood],[data-scroll],[data-upload],[data-drop]");
+function deletePlaylist(index) {
+  if (confirm("Xóa playlist này?")) {
+    data.playlists.splice(index, 1);
+    persist();
+    render();
+  }
+}
+
+function removeFromPlaylist(removeStr) {
+  let parts = removeStr.split(":");
+  let i = Number(parts[0]);
+  let id = Number(parts[1]);
+
+  data.playlists[i].songs = data.playlists[i].songs.filter(function (x) { return x !== id; });
+  queue = queue.filter(function (x) { return x !== id; });
+  if (!queue.length) {
+    queue = SONGS.map(function (s) { return s.id; });
+  }
+  persist();
+  render();
+}
+
+// ---------- BẮT SỰ KIỆN CLICK TOÀN TRANG ----------
+// Gom chung 1 hàm để sau khi render() vẽ lại HTML, các nút vẫn hoạt động bình thường
+document.addEventListener("click", function (e) {
+  let el = e.target.closest("[data-tag],[data-view],[data-play],[data-like],[data-new],[data-start],[data-delete],[data-remove],[data-mood],[data-scroll],[data-upload],[data-drop]");
   if (!el) return;
-  const d = el.dataset;
+  let d = el.dataset;
 
   if ("tag" in d) {
     tag = d.tag;
     view = "discover";
     render();
-  }
-  else if (d.mood) { mood = d.mood; render(); }
-  else if (d.scroll) $(".bar").scrollBy({ left: d.scroll * 300, behavior: "smooth" });
-  else if ("upload" in d) $("#upload").showModal();
-  else if (d.drop) removeMySong(Number(d.drop));
-  else if (d.view) { view = d.view; tag = ""; $("#search").value = ""; render(); scrollTo(0, 0); }
-  else if (d.play) {
-    // Bài không thuộc danh sách đang phát thì quay về danh sách đầy đủ
-    if (!queue.includes(Number(d.play))) queue = SONGS.map(s => s.id);
-    toggle(Number(d.play));
-  }
-  else if (d.like) toggleLike(Number(d.like));
-  else if ("new" in d) createPlaylist();
-  else if (d.start) {
-    const songs = data.playlists[d.start].songs;
-    if (songs.length) { queue = [...songs]; playSong(queue[0]); }
-  }
-  else if (d.delete) {
-    if (confirm("Xóa playlist này?")) { data.playlists.splice(d.delete, 1); persist(); render(); }
-  }
-  else if (d.remove) {
-    const [i, id] = d.remove.split(":").map(Number);
-    data.playlists[i].songs = data.playlists[i].songs.filter(x => x !== id);
-    queue = queue.filter(x => x !== id);
-    if (!queue.length) queue = SONGS.map(s => s.id);
-    persist(); render();
+  } else if (d.mood) {
+    mood = d.mood;
+    render();
+  } else if (d.scroll) {
+    $(".bar").scrollBy({ left: d.scroll * 300, behavior: "smooth" });
+  } else if ("upload" in d) {
+    $("#upload").showModal();
+  } else if (d.drop) {
+    removeMySong(Number(d.drop));
+  } else if (d.view) {
+    view = d.view;
+    tag = "";
+    $("#search").value = "";
+    render();
+    scrollTo(0, 0);
+  } else if (d.play) {
+    let playId = Number(d.play);
+    if (!queue.includes(playId)) {
+      queue = SONGS.map(function (s) { return s.id; });
+    }
+    toggle(playId);
+  } else if (d.like) {
+    toggleLike(Number(d.like));
+  } else if ("new" in d) {
+    createPlaylist();
+  } else if (d.start) {
+    let pSongs = data.playlists[d.start].songs;
+    if (pSongs.length) {
+      queue = pSongs.slice();
+      playSong(queue[0]);
+    }
+  } else if (d.delete) {
+    deletePlaylist(Number(d.delete));
+  } else if (d.remove) {
+    removeFromPlaylist(d.remove);
   }
 });
 
-document.addEventListener("change", (e) => {
-  const { add } = e.target.dataset;
-  const choice = e.target.value;
-  if (!add || !choice) return;
-  if (choice === "new") return createPlaylist(Number(add));
-  const songs = data.playlists[choice].songs;
-  if (!songs.includes(Number(add))) songs.push(Number(add));
+// Thêm bài vào playlist khi chọn từ menu thả xuống <select>
+document.addEventListener("change", function (e) {
+  let addId = e.target.dataset.add;
+  let choice = e.target.value;
+  if (!addId || !choice) return;
+
+  if (choice === "new") {
+    createPlaylist(Number(addId));
+    return;
+  }
+  let pSongs = data.playlists[choice].songs;
+  if (!pSongs.includes(Number(addId))) {
+    pSongs.push(Number(addId));
+  }
   persist();
   render();
 });
 
 $("#search").oninput = render;
-$("#play").onclick = () => toggle(currentId);
-$("#prev").onclick = () => move(-1);
-$("#next").onclick = () => move(1);
+$("#play").onclick = function () { toggle(currentId); };
+$("#prev").onclick = function () { move(-1); };
+$("#next").onclick = function () { move(1); };
 
 // Lăn chuột trên thanh lọc để cuộn ngang
-document.addEventListener("wheel", (e) => {
-  const bar = e.target.closest(".bar");
-  if (bar && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { bar.scrollLeft += e.deltaY; e.preventDefault(); }
+document.addEventListener("wheel", function (e) {
+  let bar = e.target.closest(".bar");
+  if (bar && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    bar.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }
 }, { passive: false });
